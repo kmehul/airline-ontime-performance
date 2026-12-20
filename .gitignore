@@ -1,0 +1,14 @@
+# Raw and intermediate data are downloaded or rebuilt by the pipeline, not stored in Git
+data/raw/
+data/interim/
+
+# Local settings and secrets
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# macOS
+.DS_Store
