@@ -1,0 +1,55 @@
+name: Monthly collection
+
+# Collects newly published source files into the Databricks volume. Started by hand from the Actions tab.
+on:
+  workflow_dispatch:
+    inputs:
+      source:
+        description: Source to collect
+        type: choice
+        options:
+          - all
+          - bts_ontime
+        default: all
+      from_month:
+        description: First month as YYYY-MM (empty means the start of the project's window)
+        required: false
+        default: ""
+      to_month:
+        description: Last month as YYYY-MM (empty means last month)
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collection
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install libraries
+        run: pip install -r requirements.txt
+
+      - name: Collect
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          SOURCE: ${{ inputs.source }}
+          FROM_MONTH: ${{ inputs.from_month }}
+          TO_MONTH: ${{ inputs.to_month }}
+        run: python -m src.collect --source "$SOURCE" --from "$FROM_MONTH" --to "$TO_MONTH"
+        
