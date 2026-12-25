@@ -1,0 +1,4 @@
+beautifulsoup4==4.15.0
+databricks-sdk==0.180.0
+psycopg[binary]==3.3.11
+requests==2.34.2
