@@ -13,6 +13,11 @@ def test_between_one_month():
     assert months.between("2026-08", "2026-08") == ["2026-08"]
 
 
+def test_shift_moves_across_years():
+    assert months.shift("2026-09", -11) == "2025-10"
+    assert months.shift("2026-12", 1) == "2027-01"
+
+
 def test_previous_month():
     assert months.previous(dt.date(2026, 12, 25)) == "2026-11"
     assert months.previous(dt.date(2027, 1, 3)) == "2026-12"

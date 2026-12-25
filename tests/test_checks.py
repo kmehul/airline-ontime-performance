@@ -42,6 +42,21 @@ def test_bad_zips_fail(tmp_path, rows, header, csv_files, message):
         check(path)
 
 
+def test_row_rule_can_reject_a_row(tmp_path):
+    path = make_zip(tmp_path / "rule.zip", [[2026, 8, "2026-08-01", "JFK"], [2026, 8, "2026-08-01", "XXX"]])
+    rule = lambda row: "has an unknown airport" if row["Origin"] == "XXX" else None  # noqa: E731
+    with pytest.raises(checks.CheckFailed, match="row 2 has an unknown airport"):
+        checks.check_zip_csv(path, 2026, 8, "Year", "Month", HEADER, rule)
+
+
+def test_csv_checksum_ignores_how_the_zip_was_made(tmp_path):
+    rows = [[2026, 8, "2026-08-01", "JFK"]]
+    first = make_zip(tmp_path / "one.zip", rows)
+    second = make_zip(tmp_path / "two.zip", rows, extra_file="readme.html")
+    assert first.read_bytes() != second.read_bytes()
+    assert checks.csv_sha256(first) == checks.csv_sha256(second)
+
+
 def test_error_page_saved_as_zip_fails(tmp_path):
     path = tmp_path / "page.zip"
     path.write_text("<html>Not found</html>")

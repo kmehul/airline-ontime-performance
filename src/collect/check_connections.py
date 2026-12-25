@@ -16,7 +16,7 @@ import zipfile
 from urllib.parse import urljoin, urlsplit
 
 import requests
-from bs4 import BeautifulSoup
+from .transtats import FORM_URL, form_request
 
 USER_AGENT = "airline-ontime-performance (+https://github.com/kmehul/airline-ontime-performance)"
 TIMEOUT = 120  # seconds; TranStats can take a while to build a download
@@ -25,10 +25,6 @@ PAUSE = 2  # seconds between requests to the same site
 BTS_ZIP = (
     "https://transtats.bts.gov/PREZIP/"
     "On_Time_Reporting_Carrier_On_Time_Performance_1987_present_{year}_{month}.zip"
-)
-# TranStats sends visitors to its homepage unless the address also names the database.
-TRANSTATS_FORM = (
-    "https://www.transtats.bts.gov/DL_SelectFields.aspx?gnoyr_VQ={table}&QO_fu146_anzr=Nv4%20Pn44vr45"
 )
 DGCA_QUARTERLY = (
     "https://public-prd-dgca.s3.ap-south-1.amazonaws.com/InventoryList/dataReports/"
@@ -39,11 +35,6 @@ VOLUME = "/Volumes/workspace/airline/raw"
 SECRETS = ("DATABRICKS_HOST", "DATABRICKS_TOKEN", "NEON_DATABASE_URL")
 
 ZIP_START = b"PK\x03\x04"  # every zip file, including .xlsx, starts with these bytes
-# TranStats boxes that set download options rather than pick data fields
-TRANSTATS_OPTIONS = {
-    "chkAllVars", "chkAllGroups", "chkDownloadZip", "chkshowNull",
-    "chkMergeSub", "chkDocument", "chkTermDef",
-}
 
 results = []
 
@@ -117,44 +108,6 @@ def check_bts(session):
     report("INFO", "BTS unpublished month", f"January 2027: HTTP {response.status_code}, {kind}, zip: {is_zip}")
 
 
-def transtats_request(html, geography, year, period):
-    """Returns the form address and the fields that TranStats' Download button sends,
-    with every data field selected."""
-    page = BeautifulSoup(html, "html.parser")
-    button = page.find("input", attrs={"name": "btnDownload"})
-    if button is None:
-        raise ValueError("download button not found on the page")
-    form = button.find_parent("form")
-    fields, data_fields = {}, 0
-    for box in form.find_all("input"):
-        name, kind = box.get("name"), (box.get("type") or "text").lower()
-        if not name:
-            continue
-        if kind in ("hidden", "text"):
-            fields[name] = box.get("value", "")
-        elif kind == "checkbox" and name not in TRANSTATS_OPTIONS and re.fullmatch(r"[A-Z0-9_]+", name):
-            fields[name] = box.get("value", "on")
-            data_fields += 1
-    wanted = {"cboGeography": geography, "cboYear": str(year), "cboPeriod": str(period)}
-    for select in form.find_all("select"):
-        name = select.get("name")
-        offered = [option.get("value", option.get_text(strip=True)) for option in select.find_all("option")]
-        if not name or not offered:
-            continue
-        if name in wanted:
-            if wanted[name] not in offered:
-                raise ValueError(f"{name} does not offer {wanted[name]}")
-            fields[name] = wanted[name]
-        else:
-            chosen = select.find("option", selected=True) or select.find("option")
-            fields[name] = chosen.get("value", chosen.get_text(strip=True))
-    missing = sorted(set(wanted) - set(fields))
-    if missing:
-        raise ValueError(f"form has no {', '.join(missing)}")
-    fields["btnDownload"] = button.get("value", "Download")
-    return form.get("action", ""), fields, data_fields
-
-
 def read_t100_zip(content, year, month):
     """Opens a T-100 International download and returns (rows, columns, problems)."""
     with zipfile.ZipFile(io.BytesIO(content)) as archive:
@@ -179,11 +132,11 @@ def read_t100_zip(content, year, month):
 
 
 def check_transtats(session):
-    page = session.get(TRANSTATS_FORM.format(table="FJE"), timeout=TIMEOUT)  # T-100 International Segment
+    page = session.get(FORM_URL.format(table="FJE"), timeout=TIMEOUT)  # T-100 International Segment
     if page.status_code != 200 or "DL_SelectFields" not in page.url:
         report("FAIL", "TranStats form", f"HTTP {page.status_code}, ended at {page.url}")
         return
-    action, fields, data_fields = transtats_request(page.text, "India", 2026, 1)
+    action, fields, data_fields = form_request(page.text, "India", 2026, 1)
     report("OK", "TranStats form", f"T-100 International download page, {data_fields} data fields")
     time.sleep(PAUSE)
     response = session.post(urljoin(page.url, action), data=fields, headers={"Referer": page.url}, timeout=TIMEOUT)

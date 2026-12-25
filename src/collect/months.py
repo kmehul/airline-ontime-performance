@@ -27,6 +27,13 @@ def between(first, last):
     return periods
 
 
+def shift(period, count):
+    """The month count months after period (before it when count is negative)."""
+    year, month = split(period)
+    index = year * 12 + month - 1 + count
+    return f"{index // 12:04d}-{index % 12 + 1:02d}"
+
+
 def previous(day):
     """The month before the one that contains the given date."""
     first_of_month = day.replace(day=1)

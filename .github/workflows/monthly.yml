@@ -10,6 +10,8 @@ on:
         options:
           - all
           - bts_ontime
+          - t100_domestic
+          - t100_international
         default: all
       from_month:
         description: First month as YYYY-MM (empty means the start of the project's window)
@@ -52,4 +54,3 @@ jobs:
           FROM_MONTH: ${{ inputs.from_month }}
           TO_MONTH: ${{ inputs.to_month }}
         run: python -m src.collect --source "$SOURCE" --from "$FROM_MONTH" --to "$TO_MONTH"
-        
