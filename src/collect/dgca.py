@@ -6,6 +6,7 @@ finds them: each page's content, with every file link on it, comes from one requ
 
 import re
 import time
+from functools import partial
 from pathlib import Path
 from urllib.parse import quote, unquote
 
@@ -16,7 +17,9 @@ from . import checks, months, web
 from .report import FAILED, MISSING, NOT_PUBLISHED, STORED, UNCHANGED, Outcome
 from .settings import PAUSE, TIMEOUT
 
-SCAN_URL = "https://www.dgca.gov.in/digigov-portal/scan"
+ORIGIN = "https://www.dgca.gov.in"
+SITE_URL = ORIGIN + "/digigov-portal/"
+SCAN_URL = SITE_URL + "scan"
 STORAGE = "https://public-prd-dgca.s3.ap-south-1.amazonaws.com/"
 MONTHLY_PAGE = (4264, 4206)  # rule book and content IDs of the monthly traffic reports page
 QUARTERLY_PAGE = (4268, 4207)  # the quarterly international statistics page
@@ -24,6 +27,16 @@ MONTH_BY_PREFIX = {name.lower(): number for number, name in enumerate(
     ["", "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]) if name}
 TABLE_FILE = re.compile(r"(\d{2})Q([1-4])_([1-4])\.xlsx$", re.IGNORECASE)
 YEAR = re.compile(r"(19|20)\d{2}")
+RETRY_WAIT = 10  # seconds before a page is asked for a second time
+
+
+class PageError(Exception):
+    """DGCA's website answered a page request with an error code."""
+
+
+def open_site(session):
+    """Loads DGCA's portal page before any page content is asked for, as a browser does."""
+    session.get(SITE_URL, timeout=TIMEOUT).raise_for_status()
 
 
 def page_html(session, rule_book, content):
@@ -33,9 +46,14 @@ def page_html(session, rule_book, content):
         "serviceName": "getParentData", "langType": "1", "ruleBookId": str(rule_book),
         "contentId": str(content), "baseLocale": "", "classification": "", "attachId": "", "attr": "",
     }
-    response = session.post(SCAN_URL, data=fields, timeout=TIMEOUT)
+    headers = {"Origin": ORIGIN, "Referer": f"{SITE_URL}?page={rule_book}/{content}/sericename"}
+    response = session.post(SCAN_URL, data=fields, headers=headers, timeout=TIMEOUT)
     response.raise_for_status()
-    items = response.json().get("ruleBookContentDtlsList") or []
+    answer = response.json()
+    code = str(answer.get("responseCode", "200"))
+    if code != "200":
+        raise PageError(f"DGCA's website answered with code {code}")
+    items = answer.get("ruleBookContentDtlsList") or []
     return "\n".join(item.get("contentText") or "" for item in items)
 
 
@@ -99,6 +117,39 @@ def quarter_tables(html, quarter):
     return [tables[table] for table in sorted(tables)]
 
 
+def empty_page(what, html):
+    """Why a page that came back without its list failed, with how the answer started."""
+    start = " ".join(html.split())[:120]
+    return f"DGCA's {what} page listed nothing ({len(html)} characters received, starting {start!r})"
+
+
+def read_list(session, page, parse, what):
+    """(entries, failure) for one of DGCA's list pages. A page that comes back with an error or without
+    its list is asked for once more before the run reports it as failed."""
+    failure = None
+    for attempt in range(2):
+        if attempt:
+            time.sleep(RETRY_WAIT)
+        try:
+            html = page_html(session, *page)
+        except (PageError, requests.RequestException) as error:
+            failure = f"{type(error).__name__}: {error}"
+            continue
+        entries = parse(html)
+        if entries:
+            return entries, None
+        failure = empty_page(what, html)
+    return None, failure
+
+
+def unlisted(source, period, newest):
+    """A period missing from DGCA's list: not published yet when it is newer than everything listed,
+    otherwise missing at the source."""
+    if period > newest:
+        return Outcome(source, period, NOT_PUBLISHED, f"newest on DGCA's list: {newest}")
+    return Outcome(source, period, MISSING, f"not on DGCA's list (newest listed: {newest})")
+
+
 def listing_entry(session, url):
     """[file name, size, Last-Modified] from DGCA's storage, with no size when the file is not there."""
     probe = web.probe(session, url)
@@ -119,12 +170,16 @@ class MonthlyReports:
     CHECKS = ["complete", "readable PDF", "names its month"]
 
     def collect(self, session, volume, periods, workdir, now):
-        listed = monthly_reports(page_html(session, *MONTHLY_PAGE))
+        open_site(session)
+        listed, failure = read_list(session, MONTHLY_PAGE, monthly_reports, "monthly reports")
+        if failure:
+            return [Outcome(self.SOURCE, "", FAILED, failure)]
+        newest = max(listed)
         stored = volume.latest_records(self.SOURCE)
         outcomes = []
         for period in periods:
             if period not in listed:
-                outcomes.append(Outcome(self.SOURCE, period, NOT_PUBLISHED))
+                outcomes.append(unlisted(self.SOURCE, period, newest))
                 continue
             outcomes.append(self.fetch(session, volume, period, listed[period], stored.get(period), workdir, now))
             time.sleep(PAUSE)
@@ -160,21 +215,22 @@ class QuarterlyTables:
     CHECKS = ["complete", "readable Excel", "title names its quarter", "has rows"]
 
     def collect(self, session, volume, periods, workdir, now):
-        pages = quarter_pages(page_html(session, *QUARTERLY_PAGE))
+        open_site(session)
+        pages, failure = read_list(session, QUARTERLY_PAGE, quarter_pages, "quarterly statistics")
+        if failure:
+            return [Outcome(self.SOURCE, "", FAILED, failure)]
+        newest = max(pages)
         stored = volume.latest_records(self.SOURCE)
         outcomes = []
         for quarter in months.quarters(periods):
             if quarter not in pages:
-                outcomes.append(Outcome(self.SOURCE, quarter, NOT_PUBLISHED))
+                outcomes.append(unlisted(self.SOURCE, quarter, newest))
                 continue
             time.sleep(PAUSE)
-            try:
-                urls = quarter_tables(page_html(session, *pages[quarter]), quarter)
-            except requests.RequestException as error:
-                outcomes.append(Outcome(self.SOURCE, quarter, FAILED, f"{type(error).__name__}: {error}"))
-                continue
-            if not urls:
-                outcomes.append(Outcome(self.SOURCE, quarter, FAILED, "the quarter's page links no Excel tables"))
+            tables = partial(quarter_tables, quarter=quarter)
+            urls, failure = read_list(session, pages[quarter], tables, f"{quarter} quarter's")
+            if failure:
+                outcomes.append(Outcome(self.SOURCE, quarter, FAILED, failure))
                 continue
             outcomes.append(self.fetch(session, volume, quarter, urls, stored.get(quarter), workdir, now))
         return outcomes
