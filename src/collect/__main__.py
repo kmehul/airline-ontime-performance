@@ -1,7 +1,7 @@
 """Collects newly published source files into the Databricks volume.
 
-Usage: python -m src.collect [--source all|bts_ontime|t100_domestic|t100_international]
-                             [--from YYYY-MM] [--to YYYY-MM]
+Usage: python -m src.collect [--source all|SOURCE] [--from YYYY-MM] [--to YYYY-MM]
+Sources: bts_ontime, t100_domestic, t100_international, dgca_monthly, dgca_quarterly.
 Without --from and --to, it covers every month from the start of the project's window to last month.
 """
 
@@ -11,13 +11,16 @@ import os
 import sys
 import tempfile
 
-from . import bts_ontime, months, report, t100, web
+from . import bts_ontime, dgca, months, report, t100, web
 from .check_connections import hide, mask_in_github_logs
 from .report import FAILED, Outcome
 from .settings import FIRST_MONTH
 from .volume import Volume
 
-SOURCES = {source.SOURCE: source for source in (bts_ontime, t100.domestic, t100.international)}
+SOURCES = {
+    source.SOURCE: source
+    for source in (bts_ontime, t100.domestic, t100.international, dgca.monthly, dgca.quarterly)
+}
 
 
 def parse_args(argv):

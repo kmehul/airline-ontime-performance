@@ -12,6 +12,8 @@ on:
           - bts_ontime
           - t100_domestic
           - t100_international
+          - dgca_monthly
+          - dgca_quarterly
         default: all
       from_month:
         description: First month as YYYY-MM (empty means the start of the project's window)

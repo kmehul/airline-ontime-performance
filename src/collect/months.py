@@ -34,6 +34,25 @@ def shift(period, count):
     return f"{index // 12:04d}-{index % 12 + 1:02d}"
 
 
+def quarters(periods):
+    """The quarters (YYYY-Qn) that the given months fall in, in order."""
+    found = []
+    for period in periods:
+        year, month = split(period)
+        quarter = f"{year:04d}-Q{(month - 1) // 3 + 1}"
+        if quarter not in found:
+            found.append(quarter)
+    return found
+
+
+def split_quarter(quarter):
+    """Returns (year, quarter number) for a quarter such as "2026-Q3"."""
+    match = re.fullmatch(r"(\d{4})-Q([1-4])", quarter or "")
+    if not match:
+        raise ValueError(f"not a quarter in YYYY-Qn form: {quarter!r}")
+    return int(match.group(1)), int(match.group(2))
+
+
 def previous(day):
     """The month before the one that contains the given date."""
     first_of_month = day.replace(day=1)

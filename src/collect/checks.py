@@ -1,9 +1,13 @@
 """Checks a downloaded file must pass before it is stored."""
 
+import calendar
 import csv
 import hashlib
 import io
+import re
 import zipfile
+
+QUARTER_MONTHS = {1: ("jan", "mar"), 2: ("apr", "jun"), 3: ("jul", "sep"), 4: ("oct", "dec")}
 
 
 class CheckFailed(Exception):
@@ -68,3 +72,46 @@ def check_zip_csv(path, year, month, year_column, month_column, required_columns
     if rows == 0:
         raise CheckFailed("the CSV has no rows")
     return names[0], rows
+
+
+def check_pdf_month(path, year, month):
+    """Checks that a PDF opens and that its first two pages name the month, as in "October 2026",
+    "Oct-26" or "Oct'26". Returns the number of pages."""
+    import pdfplumber
+
+    try:
+        with pdfplumber.open(path) as pdf:
+            pages = len(pdf.pages)
+            text = " ".join(page.extract_text() or "" for page in pdf.pages[:2])
+    except Exception as error:  # pdfplumber raises several kinds of errors for files that are not PDFs
+        raise CheckFailed(f"not a readable PDF ({type(error).__name__})") from error
+    name = calendar.month_name[month]
+    pattern = rf"\b({name[:3]}|{name})[a-z]*[\s.,'\u2019-]*('?{year % 100:02d}|{year})\b"
+    if not re.search(pattern, " ".join(text.split()), re.IGNORECASE):
+        raise CheckFailed(f"the first pages do not name {name} {year}")
+    return pages
+
+
+def check_xlsx_quarter(path, year, quarter):
+    """Checks that an Excel table opens, that its title names the quarter (for example
+    "QUARTER JULY-SEPTEMBER 2026") and that it has rows. Returns the number of non-empty rows."""
+    import openpyxl
+
+    try:
+        workbook = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    except Exception as error:  # openpyxl raises several kinds of errors for files that are not workbooks
+        raise CheckFailed(f"not a readable Excel file ({type(error).__name__})") from error
+    try:
+        sheet = workbook.worksheets[0]
+        rows = [[value for value in row if value not in (None, "")] for row in sheet.iter_rows(values_only=True)]
+    finally:
+        workbook.close()
+    rows = [row for row in rows if row]
+    title = " ".join(str(value) for row in rows[:3] for value in row).lower()
+    first, last = QUARTER_MONTHS[quarter]
+    if not (first in title and last in title and str(year) in title):
+        first_name, last_name = calendar.month_name[3 * quarter - 2], calendar.month_name[3 * quarter]
+        raise CheckFailed(f"the table's title does not name {first_name} to {last_name} {year}")
+    if len(rows) < 5:
+        raise CheckFailed("the table has fewer than 5 rows")
+    return len(rows)
