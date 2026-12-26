@@ -140,7 +140,7 @@ def test_a_quarter_missing_inside_dgcas_list_is_missing_at_source(site, tmp_path
 
 
 @pytest.mark.parametrize("source", [dgca.monthly, dgca.quarterly])
-def test_a_page_without_its_list_is_asked_for_twice_then_fails(site, tmp_path, monkeypatch, source):
+def test_a_page_without_its_list_is_asked_for_three_times_then_fails(site, tmp_path, monkeypatch, source):
     asked = []
 
     def empty(session, rule_book, content):
@@ -150,15 +150,15 @@ def test_a_page_without_its_list_is_asked_for_twice_then_fails(site, tmp_path, m
     monkeypatch.setattr(dgca, "page_html", empty)
     volume = FakeVolume()
     outcomes = source.collect(None, volume, ["2026-08"], tmp_path, NOW)
-    assert len(asked) == 2
+    assert len(asked) == dgca.ATTEMPTS == 3
     assert [o.status for o in outcomes] == [FAILED]
     assert "listed nothing" in outcomes[0].detail and "Session expired" in outcomes[0].detail
     assert not volume.stored
 
 
-@pytest.mark.parametrize("first_answer", [dgca.PageError("DGCA's website answered with code 500"), "<html></html>"])
-def test_a_page_that_fails_once_is_used_on_the_second_request(site, tmp_path, monkeypatch, first_answer):
-    answers = iter([first_answer, MONTHLY_PAGE])
+@pytest.mark.parametrize("failed_answers", [[dgca.PageError("DGCA's website answered with code 500")], [""], ["", ""]])
+def test_a_page_that_comes_back_on_a_later_request_is_used(site, tmp_path, monkeypatch, failed_answers):
+    answers = iter([*failed_answers, MONTHLY_PAGE])
 
     def flaky(session, rule_book, content):
         answer = next(answers)

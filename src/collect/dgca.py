@@ -27,7 +27,8 @@ MONTH_BY_PREFIX = {name.lower(): number for number, name in enumerate(
     ["", "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]) if name}
 TABLE_FILE = re.compile(r"(\d{2})Q([1-4])_([1-4])\.xlsx$", re.IGNORECASE)
 YEAR = re.compile(r"(19|20)\d{2}")
-RETRY_WAIT = 10  # seconds before a page is asked for a second time
+ATTEMPTS = 3  # requests for one page before it counts as failed
+RETRY_WAIT = 10  # seconds between requests for the same page
 
 
 class PageError(Exception):
@@ -124,10 +125,11 @@ def empty_page(what, html):
 
 
 def read_list(session, page, parse, what):
-    """(entries, failure) for one of DGCA's list pages. A page that comes back with an error or without
-    its list is asked for once more before the run reports it as failed."""
+    """(entries, failure) for one of DGCA's list pages. DGCA's website sometimes answers with an empty page,
+    so a page that comes back with an error or without its list is asked for again, up to ATTEMPTS requests
+    in all, before the run reports it as failed."""
     failure = None
-    for attempt in range(2):
+    for attempt in range(ATTEMPTS):
         if attempt:
             time.sleep(RETRY_WAIT)
         try:
