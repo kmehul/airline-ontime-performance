@@ -1,7 +1,10 @@
 name: Monthly collection
 
-# Collects newly published source files into the Databricks volume. Started by hand from the Actions tab.
+# Collects newly published source files into the Databricks volume, on the 28th of each month or by hand
+# from the Actions tab. After a full run, a second job commits the data status page, docs/data_status.md.
 on:
+  schedule:
+    - cron: "17 3 28 * *"  # 03:17 UTC on the 28th of each month
   workflow_dispatch:
     inputs:
       source:
@@ -35,6 +38,8 @@ jobs:
   collect:
     runs-on: ubuntu-latest
     timeout-minutes: 300
+    outputs:
+      status_page: ${{ steps.keep.outcome }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
@@ -52,7 +57,43 @@ jobs:
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
-          SOURCE: ${{ inputs.source }}
+          SOURCE: ${{ inputs.source || 'all' }}
           FROM_MONTH: ${{ inputs.from_month }}
           TO_MONTH: ${{ inputs.to_month }}
-        run: python -m src.collect --source "$SOURCE" --from "$FROM_MONTH" --to "$TO_MONTH"
+        run: python -m src.collect --source "$SOURCE" --from "$FROM_MONTH" --to "$TO_MONTH" --status-file data_status.md
+
+      - name: Keep the status page for the next job
+        id: keep
+        if: always() && hashFiles('data_status.md') != ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: data-status
+          path: data_status.md
+          retention-days: 7
+
+  publish-status:
+    needs: collect
+    if: always() && needs.collect.outputs.status_page == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Get the status page
+        uses: actions/download-artifact@v8
+        with:
+          name: data-status
+          path: docs
+
+      - name: Commit the status page
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data_status.md
+          git diff --cached --quiet && exit 0
+          git commit -m "Update the data status page"
+          git pull --rebase origin main
+          git push origin HEAD:main
